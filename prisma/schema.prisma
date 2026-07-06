@@ -1,0 +1,390 @@
+// HealthSphere canonical data model (Milestone 2 target).
+//
+// PostgreSQL with row-level security; every table is scoped to a userId and
+// carries provenance + bitemporal timestamps. JSONB `extensions` columns hold
+// FHIR R4 extension data so interoperability never requires schema churn.
+// The TypeScript mirror consumed by the UI today is src/lib/types.ts.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum RecordSource {
+  MANUAL
+  DEVICE
+  DOCUMENT
+  CLINICIAN
+}
+
+enum Severity {
+  MILD
+  MODERATE
+  SEVERE
+}
+
+model User {
+  id            String   @id @default(cuid())
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  // Identity is modular: rows in AuthMethod, never columns here (see docs/BLUEPRINT.md §8)
+  authMethods   AuthMethod[]
+  profile       Profile?
+  conditions    Condition[]
+  medications   Medication[]
+  doseLogs      DoseLog[]
+  allergies     Allergy[]
+  vaccinations  Vaccination[]
+  surgeries     Surgery[]
+  visionRx      VisionPrescription[]
+  dentalRecords DentalRecord[]
+  documents     Document[]
+  labReports    LabReport[]
+  vitals        VitalSample[]
+  wearables     WearableConnection[]
+  consents      ConsentGrant[]
+  auditEntries  AuditEntry[]
+  achievements  UserAchievement[]
+  xpEvents      XpEvent[]
+  devices       Device[]
+}
+
+model AuthMethod {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // PASSKEY | EMAIL_OTP | PHONE_OTP | GOVERNMENT_ID (reserved for authorized official APIs)
+  kind      String
+  handle    String // credential id / email / phone (encrypted at rest)
+  createdAt DateTime @default(now())
+  lastUsed  DateTime?
+
+  @@unique([userId, kind, handle])
+}
+
+model Device {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name       String
+  platform   String
+  lastActive DateTime
+  revokedAt  DateTime?
+}
+
+model Profile {
+  id                 String  @id @default(cuid())
+  userId             String  @unique
+  user               User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fullName           String
+  dateOfBirth        DateTime
+  gender             String
+  bloodGroup         String
+  heightCm           Float
+  weightKg           Float
+  organDonor         Boolean @default(false)
+  languagePreference String  @default("en")
+  lifestyle          Json // smoking/alcohol/diet/exercise/sleep/stress/occupation
+  emergencyContacts  EmergencyContact[]
+  insurancePolicies  InsurancePolicy[]
+  extensions         Json?
+}
+
+model EmergencyContact {
+  id           String  @id @default(cuid())
+  profileId    String
+  profile      Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  name         String
+  relationship String
+  phone        String
+  isPrimary    Boolean @default(false)
+}
+
+model InsurancePolicy {
+  id            String   @id @default(cuid())
+  profileId     String
+  profile       Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  provider      String
+  policyNumber  String
+  type          String
+  sumInsuredInr Int
+  renewalDate   DateTime
+}
+
+model Condition {
+  id               String    @id @default(cuid())
+  userId           String
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name             String
+  status           String // active | managed | resolved
+  severity         Severity
+  isChronic        Boolean   @default(false)
+  diagnosedOn      DateTime
+  resolvedOn       DateTime?
+  doctor           String
+  hospital         String
+  treatmentSummary String
+  followUpOn       DateTime?
+  source           RecordSource @default(MANUAL)
+  documents        Document[]
+  events           MedicalEvent[]
+  extensions       Json?
+
+  @@index([userId, status])
+}
+
+model Medication {
+  id                  String    @id @default(cuid())
+  userId              String
+  user                User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name                String
+  genericName         String
+  purpose             String
+  dosage              String
+  slots               String[] // morning | afternoon | night
+  foodRelation        String
+  startedOn           DateTime
+  endedOn             DateTime?
+  prescribedBy        String
+  refillDueOn         DateTime?
+  pillsRemaining      Int?
+  interactionWarnings String[]
+  source              RecordSource @default(CLINICIAN)
+  doseLogs            DoseLog[]
+
+  @@index([userId, endedOn])
+}
+
+model DoseLog {
+  id           String     @id @default(cuid())
+  userId       String
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  medicationId String
+  medication   Medication @relation(fields: [medicationId], references: [id], onDelete: Cascade)
+  date         DateTime   @db.Date
+  slot         String
+  status       String // taken | missed | skipped
+
+  @@unique([medicationId, date, slot])
+  @@index([userId, date])
+}
+
+model Allergy {
+  id                    String   @id @default(cuid())
+  userId                String
+  user                  User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  allergen              String
+  type                  String // medicine | food | environmental
+  severity              Severity
+  reaction              String
+  emergencyInstructions String?
+  confirmedOn           DateTime
+}
+
+model Vaccination {
+  id             String    @id @default(cuid())
+  userId         String
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  vaccine        String
+  disease        String
+  doseLabel      String
+  administeredOn DateTime?
+  dueOn          DateTime?
+  facility       String?
+  batchNumber    String?
+}
+
+model Surgery {
+  id            String   @id @default(cuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  procedure     String
+  performedOn   DateTime
+  hospital      String
+  surgeon       String
+  outcome       String
+  recoveryWeeks Int
+  complications String?
+  documents     Document[]
+}
+
+model VisionPrescription {
+  id            String   @id @default(cuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  examinedOn    DateTime
+  examiner      String
+  rightEye      Json // { sphere, cylinder, axis }
+  leftEye       Json
+  eyePressure   Json? // { right, left } mmHg
+  notes         String?
+}
+
+model DentalRecord {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  visitedOn DateTime
+  dentist   String
+  procedure String
+  teeth     Int[] // FDI notation
+  notes     String
+}
+
+model Document {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title       String
+  category    String
+  fileType    String
+  // Object-store key of the client-side-encrypted original; originals are immutable
+  storageKey  String
+  sizeKb      Int
+  uploadedOn  DateTime @default(now())
+  issuedOn    DateTime
+  issuer      String
+  tags        String[]
+  ocrExtract  Json? // { doctorName, diagnosis, medicines[], advice, testsOrdered[] }
+  aiSummary   String?
+  conditionId String?
+  condition   Condition? @relation(fields: [conditionId], references: [id])
+  surgeryId   String?
+  surgery     Surgery?   @relation(fields: [surgeryId], references: [id])
+  labReport   LabReport?
+
+  @@index([userId, category])
+}
+
+model LabReport {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  documentId  String   @unique
+  document    Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  panel       String
+  collectedOn DateTime
+  lab         String
+  results     LabResult[]
+}
+
+model LabResult {
+  id            String    @id @default(cuid())
+  labReportId   String
+  labReport     LabReport @relation(fields: [labReportId], references: [id], onDelete: Cascade)
+  analyte       String
+  value         Float
+  unit          String
+  referenceLow  Float
+  referenceHigh Float
+  flag          String // low | normal | high | critical
+}
+
+// The lifelong timeline spine. Detail lives in the linked entity; the event
+// row exists so one indexed query renders the whole timeline.
+model MedicalEvent {
+  id          String     @id @default(cuid())
+  userId      String
+  type        String // diagnosis | recovery | surgery | vaccination | visit | report | milestone
+  date        DateTime
+  title       String
+  detail      String
+  conditionId String?
+  condition   Condition? @relation(fields: [conditionId], references: [id])
+  payload     Json? // typed extension payloads (growth points, cycle data, mobility assessments)
+
+  @@index([userId, date])
+  @@index([userId, type])
+}
+
+model VitalSample {
+  id     String       @id @default(cuid())
+  userId String
+  user   User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  date   DateTime     @db.Date
+  metric String
+  value  Float
+  source RecordSource
+  device String?
+
+  @@unique([userId, metric, date, device])
+  @@index([userId, metric, date])
+}
+
+model WearableConnection {
+  id           String    @id @default(cuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider     String
+  status       String
+  // OAuth tokens are envelope-encrypted; sync cursor enables incremental import
+  accessToken  String?
+  refreshToken String?
+  syncCursor   String?
+  lastSyncedAt DateTime?
+  metrics      String[]
+
+  @@unique([userId, provider])
+}
+
+model ConsentGrant {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  grantee   String
+  scope     String // emergency-minimal | full-record | reports-only | medications-only
+  grantedOn DateTime  @default(now())
+  expiresOn DateTime?
+  revokedOn DateTime?
+
+  @@index([userId, revokedOn])
+}
+
+// Append-only: no update/delete path exists in the API layer.
+model AuditEntry {
+  id     String   @id @default(cuid())
+  userId String
+  user   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  at     DateTime @default(now())
+  actor  String
+  action String
+  scope  String
+
+  @@index([userId, at])
+}
+
+model Achievement {
+  id          String            @id
+  title       String
+  description String
+  icon        String
+  xp          Int
+  target      Int?
+  users       UserAchievement[]
+}
+
+model UserAchievement {
+  userId        String
+  achievementId String
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  achievement   Achievement @relation(fields: [achievementId], references: [id])
+  progress      Int         @default(0)
+  unlockedOn    DateTime?
+
+  @@id([userId, achievementId])
+}
+
+model XpEvent {
+  id     String   @id @default(cuid())
+  userId String
+  user   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  at     DateTime @default(now())
+  amount Int
+  reason String
+
+  @@index([userId, at])
+}

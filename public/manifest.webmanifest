@@ -1,0 +1,17 @@
+{
+  "name": "HealthSphere",
+  "short_name": "HealthSphere",
+  "description": "Your lifelong health record — medicines, reports, vitals and trends in one calm place.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f5f8fb",
+  "theme_color": "#f5f8fb",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
